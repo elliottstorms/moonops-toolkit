@@ -116,7 +116,7 @@ deploy → "Publish deploy" (one click, instant).
 
 ## Reverse-loop: log to STATUS.md
 
-Final step, and only after Step 4's live-parity gate reported **IN SYNC** (byte-parity verified). Never log before that verification. Append one line to `~/Claude/STATUS.md` so the daily Cowork sync can auto-close the matching TASKS.md item; use the pushed commit's SHA. If `~/.claude/bin/status-append.sh` is missing, skip this silently.
+Final step, and only after Step 4's live-parity gate reported **IN SYNC** (byte-parity verified). Never log before that verification. Append one line to `~/Claude/STATUS.md` so the task sync can close the matching TASKS.md item (it runs on demand since 2026-10-28, when the scheduled 07:20 sync was retired); use the pushed commit's SHA. If `~/.claude/bin/status-append.sh` is missing, skip this silently.
 
 ```bash
 [ -f ~/.claude/bin/status-append.sh ] && \

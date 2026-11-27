@@ -97,7 +97,7 @@ EOF
 ## Step 8: Log every external effect
 
 For each real-world effect (upload, site ship, sale, backup, or a job that failed), append one
-line to the reverse loop so the daily Cowork sync can auto-close the matching TASKS.md item:
+line to the reverse loop so the task sync can close the matching TASKS.md item (it runs on demand since 2026-10-28, when the scheduled 07:20 sync was retired):
 
 ```bash
 sh ~/.claude/bin/status-append.sh code <type> "<summary>" "<url_or_commit>" <yes|no>

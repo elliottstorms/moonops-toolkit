@@ -27,7 +27,9 @@ from datetime import datetime
 # published in the public toolkit; the character is the em dash the digests have always used.
 ARG_SEP = " \u2014 "
 
-SYSTEM_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+# Tags may carry attributes since late 2026 (<system-reminder id="...">), on the opening
+# and the closing tag alike, so both are matched loosely (fixed 2026-11-26).
+SYSTEM_REMINDER_RE = re.compile(r"<system-reminder[^>]*>.*?</system-reminder[^>]*>", re.DOTALL)
 COMMAND_NAME_RE = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 COMMAND_ARGS_RE = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
 # Harness-injected spans that arrive as user-role lines but are not the user:

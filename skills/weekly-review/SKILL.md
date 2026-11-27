@@ -59,9 +59,13 @@ explains the reasoning in full.
 
 Anchor these to a fixed date each quarter so they cannot drift. Check the marker first
 (`cat reviews/.quarterly-last`, an ISO date; missing means never run). Run the block only
-when the marker is at least 80 days old AND today is on or after the current quarter's
-anchor date. If a scheduled task fires on the same anchors, whichever runs first writes
-the marker and the other skips.
+when today is on or after the current quarter's anchor date AND the marker is missing or
+its date falls earlier than that same anchor, meaning no proof has run yet this quarter.
+Comparing against the anchor (rather than counting days of age) is what keeps the battery
+to once a quarter: an age rule lets it fire in the middle of a quarter, on whatever day the
+count happens to tip over, which is how a battery that needs a human present once fired
+itself on a holiday. If a scheduled task fires on the same anchors, whichever runs first
+writes the marker and the other skips.
 
 1. **Restore drill**: prove the backup mirror actually restores, rather than merely
    existing. An untested backup is a hope, not a backup.

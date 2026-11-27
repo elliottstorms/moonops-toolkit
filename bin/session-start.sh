@@ -8,7 +8,13 @@ IN="$HOME/Claude/Handoffs/inbox"
 
 if [ -f "$T" ]; then
   echo "== TASKS.md (top) =="
-  sed -n '1,18p' "$T"
+  # Each line is cut at 320 characters (fixed 2026-11-26). The harness keeps only the first
+  # 10,000 characters of a SessionStart hook's output and then shows a 2 KB preview, and the
+  # top rows of TASKS.md had grown to 11,600 on their own, so 400 of 433 session starts since
+  # 2026-10-01 lost everything printed below this block: the alert lines, the waiting-on-you
+  # lines and the proposal counts. A row leads with its action, so the cut keeps the lead and
+  # says where the rest is.
+  awk 'NR > 18 { exit } { if (length($0) > 320) print substr($0, 1, 320) " [cut here: the full row is in TASKS.md]"; else print }' "$T"
 fi
 
 # Live alerts. Until 2026-10-28 this spot echoed the alert lines of the 07:20 daily
@@ -127,7 +133,18 @@ PYSUP
 )
 if [ -n "$alerts" ]; then
   echo
-  echo "== ⚠️ Alerts, computed live at session start (mention once, at the end of the first reply) =="
+  # Holiday quiet window, her ruling of Mon 2026-11-09 (~/Claude/Toolkit/holiday-2026/RULES.md):
+  # from Fri 2026-11-20 through Sun 2027-01-03 nothing is put to her except a customer email, a
+  # stranger's purchase, or a public problem Claude cannot fix alone. The alerts still print,
+  # so a session can act on them, under a header that says not to raise them with her. The
+  # date test ends the special header by itself on Mon 2027-01-04. Added 2026-11-26, the day
+  # the cut above made these lines visible again.
+  today=$(date '+%Y-%m-%d')
+  if [[ "$today" > "2026-11-19" && "$today" < "2027-01-04" ]]; then
+    echo "== ⚠️ Alerts, computed live at session start. Quiet window through Sun 2027-01-03: do not raise these with her. Fix what you can alone and file the rest for Mon 2027-01-04 (rules: ~/Claude/Toolkit/holiday-2026/RULES.md) =="
+  else
+    echo "== ⚠️ Alerts, computed live at session start (mention once, at the end of the first reply) =="
+  fi
   echo "$alerts"
 fi
 
