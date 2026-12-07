@@ -75,7 +75,7 @@ clean (`git -C <worktree> status --porcelain` prints nothing). When both hold, r
 `git -C <repo> worktree remove <worktree>`, then `git -C <repo> branch -d <branch>` (lowercase `-d`
 refuses an unmerged branch, which is the safety). A worktree with unmerged or uncommitted work stays
 standing, and Step 7's Notes line names it and its branch. Record a removal on the Where line. This
-step exists because merged worktrees otherwise pile up until you asks for them to be cleaned by
+step exists because merged worktrees otherwise pile up until you ask for them to be cleaned by
 hand (self-heal proposal 87, her 10A of 2026-10-24).
 
 ## Step 7: Append the Outcome block

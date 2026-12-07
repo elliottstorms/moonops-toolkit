@@ -113,7 +113,7 @@ button, body text or anything else is a veto.
    string, negated or not. Original wording: `archive/README-channel-rule-2-pre-2026-09-29.md`.
 3. **Thumbnails:** MoonOps system only: night palette, crescent moon, and a quiet scene cue in
    the sky (stars, rain, waves and the like). No stock faces, no yellow arrows, no red circles.
-   **No additional images unless you asks for them (Owner rule, 2026-09-19, her words: "stop
+   **No additional images unless you ask for them (Owner rule, 2026-09-19, her words: "stop
    adding additional images to thumbnails unless I ask for them").** A drawn object or silhouette
    subject (a bed, a fan, a chair, a cottage) goes on a tile only when she has asked for that
    image, in her own words, for that tile. A design gate asking for a "distinct focal subject" is

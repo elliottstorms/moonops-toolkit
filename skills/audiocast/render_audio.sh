@@ -95,13 +95,25 @@ cleanup() { if [ -n "${WORKDIR:-}" ] && [ -d "$WORKDIR" ]; then rm -rf "$WORKDIR
 # stopped part way could look like success. _ra_done marks a real finish.
 trap '_ra_rc=$?; cleanup; if [ "$_ra_rc" -eq 0 ] && [ -z "${_ra_done:-}" ]; then echo "render_audio: STOPPED before it finished (an unset variable?), so it exits 70, not 0" >&2; exit 70; fi' EXIT
 
+# 2026-12-07: report() is the only place that prints "audio ready", so it checks the file
+# itself first. The try_* engines run inside `try_x && ...`, where bash ignores set -e, so a
+# failed say, piper or ffmpeg step used to fall through to this success line. Now a missing,
+# empty or zero-length file returns 1 and the engine chain treats it as that engine failing.
 report() {
   local f="$1" dur size mmss=""
+  if [ ! -s "$f" ]; then
+    echo "[render] ${ENGINE:-engine} finished but $f is missing or empty: not a deliverable." >&2
+    rm -f "$f"; return 1
+  fi
   size="$(ls -lh "$f" 2>/dev/null | awk '{print $5}')"
   if command -v ffprobe >/dev/null 2>&1; then
     dur="$(ffprobe -v error -show_entries format=duration -of default=nk=1:nw=1 "$f" 2>/dev/null || echo "")"
     case "${dur:-}" in ''|*[!0-9.]*) dur="";; esac
-    [ -n "${dur:-}" ] && mmss="$(awk -v s="$dur" 'BEGIN{printf "%d:%02d", int(s/60), int(s%60)}')"
+    if [ -z "${dur:-}" ] || ! awk -v s="$dur" 'BEGIN{exit !(s > 0.2)}'; then
+      echo "[render] ${ENGINE:-engine} wrote $f but it does not read as audio (length '${dur:-none}'): not a deliverable." >&2
+      rm -f "$f"; return 1
+    fi
+    mmss="$(awk -v s="$dur" 'BEGIN{printf "%d:%02d", int(s/60), int(s%60)}')"
   fi
   echo ""
   echo "✅ audio ready"
@@ -290,7 +302,7 @@ try_edge() {
       if [ "$NORMALIZE" -eq 1 ]; then
         echo "[warn] ffmpeg missing, skipped loudness normalization and ID3 title." >&2
       fi
-      VOICE="$EDGE_VOICE"; ENGINE="edge-tts"; report "$OUT"; return 0
+      VOICE="$EDGE_VOICE"; ENGINE="edge-tts"; report "$OUT"; return $?
     fi
     echo "[edge-tts] ffmpeg required to join ${nchunks} chunks, falling back." >&2
     return 1
@@ -301,7 +313,8 @@ try_edge() {
   if [ "$nchunks" -gt 1 ]; then
     gap="$WORKDIR/gap.mp3"
     ffmpeg -y -loglevel error -f lavfi -i anullsrc=r=24000:cl=mono \
-      -t "$GAP_SECONDS" -codec:a libmp3lame -b:a 48k "$gap"
+      -t "$GAP_SECONDS" -codec:a libmp3lame -b:a 48k "$gap" \
+      || { echo "[edge-tts] ffmpeg could not make the pause between chunks, falling back." >&2; return 1; }
   fi
 
   local list="$WORKDIR/concat.txt"
@@ -313,9 +326,10 @@ try_edge() {
     printf "file '%s'\n" "$part" >> "$list"
   done
 
-  finalize "$list" 1
-  VOICE="$EDGE_VOICE"; FMT="${OUT##*.}"; ENGINE="edge-tts"
-  report "$OUT"; return 0
+  VOICE="$EDGE_VOICE"; ENGINE="edge-tts"
+  finalize "$list" 1 || { echo "[edge-tts] ffmpeg could not join and finish the audio, falling back." >&2; rm -f "$OUT"; return 1; }
+  FMT="${OUT##*.}"
+  report "$OUT"
 }
 
 # ── 1b) ElevenLabs (neural, opt-in by voice id; key from the environment) ─
@@ -384,7 +398,8 @@ try_eleven() {
   if [ "$nchunks" -gt 1 ]; then
     gap="$WORKDIR/gap.mp3"
     ffmpeg -y -loglevel error -f lavfi -i anullsrc=r=44100:cl=mono \
-      -t "$GAP_SECONDS" -codec:a libmp3lame -b:a 128k "$gap"
+      -t "$GAP_SECONDS" -codec:a libmp3lame -b:a 128k "$gap" \
+      || { echo "[elevenlabs] ffmpeg could not make the pause between chunks, skipping." >&2; return 1; }
   fi
   local list="$WORKDIR/concat.txt"
   : > "$list"
@@ -394,9 +409,10 @@ try_eleven() {
     if [ "$i" -gt 1 ] && [ -n "$gap" ]; then printf "file '%s'\n" "$gap" >> "$list"; fi
     printf "file '%s'\n" "$part" >> "$list"
   done
-  finalize "$list" 1
-  VOICE="el:$EL_VOICE_ID"; FMT="${OUT##*.}"; ENGINE="elevenlabs ($EL_MODEL)"
-  report "$OUT"; return 0
+  VOICE="el:$EL_VOICE_ID"; ENGINE="elevenlabs ($EL_MODEL)"
+  finalize "$list" 1 || { echo "[elevenlabs] ffmpeg could not join and finish the audio, skipping." >&2; rm -f "$OUT"; return 1; }
+  FMT="${OUT##*.}"
+  report "$OUT"
 }
 
 # ── 2/3) macOS say: Premium/Enhanced first, Samantha last ────
@@ -432,30 +448,39 @@ try_say() {
 
   # Render into the work dir so a failed run leaves nothing beside the deliverable.
   local aiff="$WORKDIR/say.aiff"
+  local said=0
   if [ -n "$RATE" ]; then
-    say -r "$RATE" -v "$VOICE" -f "$INPUT" -o "$aiff"
+    say -r "$RATE" -v "$VOICE" -f "$INPUT" -o "$aiff" || said=$?
   else
-    say -v "$VOICE" -f "$INPUT" -o "$aiff"
+    say -v "$VOICE" -f "$INPUT" -o "$aiff" || said=$?
+  fi
+  if [ "$said" -ne 0 ] || [ ! -s "$aiff" ]; then
+    echo "[say] macOS say could not render with voice '$VOICE' (exit $said)." >&2
+    return 1
   fi
 
   # ffmpeg is primary (loudnorm + ID3 + any codec). lame/afconvert are
   # fallbacks only if ffmpeg is missing.
+  local enc=0
   if command -v ffmpeg >/dev/null 2>&1; then
     local list="$WORKDIR/concat.txt"
     printf "file '%s'\n" "$aiff" > "$list"
-    finalize "$list" 0
+    finalize "$list" 0 || enc=$?
   elif [ "$FMT" = "mp3" ] && command -v lame >/dev/null 2>&1 && command -v afconvert >/dev/null 2>&1; then
-    afconvert "$aiff" "$WORKDIR/say.wav" -f WAVE -d LEI16
-    lame -h -b 128 --quiet "$WORKDIR/say.wav" "$OUT"
+    { afconvert "$aiff" "$WORKDIR/say.wav" -f WAVE -d LEI16 && lame -h -b 128 --quiet "$WORKDIR/say.wav" "$OUT"; } || enc=$?
   elif [ "$FMT" = "m4a" ] && command -v afconvert >/dev/null 2>&1; then
     # afconvert AAC fallback: omit explicit -b (pinning it triggers a '!dat' error on some inputs)
-    afconvert -f m4af -d aac "$aiff" "$OUT"
+    afconvert -f m4af -d aac "$aiff" "$OUT" || enc=$?
   else
     OUT="$OUTBASE.aiff"
-    cp "$aiff" "$OUT"
+    cp "$aiff" "$OUT" || enc=$?
     echo "[warn] no encoder for $FMT found, left AIFF (install ffmpeg)." >&2
   fi
-  report "$OUT"; return 0
+  if [ "$enc" -ne 0 ]; then
+    echo "[say] encoding the spoken audio to $FMT failed (exit $enc)." >&2
+    rm -f "$OUT"; return 1
+  fi
+  report "$OUT"
 }
 
 # ── 4) piper (offline neural, needs a local model) ───────────
@@ -463,9 +488,10 @@ try_piper() {
   command -v piper >/dev/null 2>&1 || return 1
   [ -n "${PIPER_VOICE:-}" ] && [ -f "${PIPER_VOICE}" ] || return 1
   echo "[piper] rendering with model: $PIPER_VOICE"
-  piper -m "$PIPER_VOICE" -f "$OUTBASE.wav" < "$INPUT"
+  piper -m "$PIPER_VOICE" -f "$OUTBASE.wav" < "$INPUT" \
+    || { echo "[piper] piper could not render (model $PIPER_VOICE)." >&2; rm -f "$OUTBASE.wav"; return 1; }
   OUT="$OUTBASE.wav"; VOICE="$(basename "$PIPER_VOICE")"; FMT="wav"; ENGINE="piper"
-  report "$OUT"; return 0
+  report "$OUT"
 }
 
 # ── engine chain ─────────────────────────────────────────────
