@@ -1,10 +1,18 @@
 name: gitleaks
-# History-aware secret scanning.
+# Secret scanning in CI.
 #
 # The tripwire inside backup.sh inspects only the content staged for the CURRENT
-# commit. This workflow scans the FULL git history on every push, so a secret that
-# ever slipped through is surfaced instead of sitting quietly in an old commit.
-# The two are complements, not duplicates: keep both.
+# commit (and runs gitleaks on it before the push, when gitleaks is installed).
+# This workflow is the second layer, run by GitHub after the push. The two are
+# complements, not duplicates: keep both.
+#
+# WHAT A PUSH SCANS: only the commits in that push (gitleaks-action v3 passes a
+# commit range, so a one-commit push scans one commit). Only a manual run scans
+# the FULL history: Actions tab, this workflow, "Run workflow", or
+#   gh workflow run gitleaks --repo <owner>/<repo> --ref main
+# Run it by hand once after setup, and again after any change to the rules or
+# to .gitleaks.toml. This is read from the action's own source (src/gitleaks.js
+# in v3.0.0); re-check it there after any action upgrade.
 #
 # Pairs with backup.sh: set SCAN_WORKFLOW="gitleaks" there and the backup will
 # confirm this workflow actually ran and passed after each push, rather than
@@ -15,10 +23,10 @@ name: gitleaks
 # secret GITLEAKS_LICENSE. Without it the job fails on org-owned repos.
 #
 # VERSION NOTE: v3 moved the action runtime to Node 24. Do not pin back to v2:
-# GitHub removes Node 20 from its hosted runners on 2026-09-23, at which point
-# v2 stops working. v3 requires runner v2.327.1 or later. That date read 09-16
-# here until 2026-09-01 and was wrong by a week; 09-23 comes from GitHub's own
-# changelog, so verify it there rather than against another comment.
+# GitHub removed Node 20 from its hosted runners on 2026-09-23, and v2 runs on
+# Node 20. v3 requires runner v2.327.1 or later. That date read 09-16 here until
+# 2026-09-01 and was wrong by a week; 09-23 comes from GitHub's own changelog, so
+# verify it there rather than against another comment.
 on:
   push:
     branches: [main]
@@ -41,3 +49,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}   # org-owned repos only
+          # Pin the scanner version. Unpinned, the action installs its own hard-coded
+          # default (8.24.3 in v3.0.0), which predates the [[allowlists]] table in
+          # .gitleaks.toml, so exemptions written there are silently ignored in CI
+          # while a newer local scanner honors them. Keep this equal to the version
+          # your config was tested on, and bump the two together. Never "latest": a
+          # silent upgrade can change what the rules catch.
+          GITLEAKS_VERSION: "8.30.1"

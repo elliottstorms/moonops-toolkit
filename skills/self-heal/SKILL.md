@@ -27,6 +27,8 @@ and applying what they teach.
 | Pre-edit snapshots | `~/.claude/self-heal/snapshots/<YYYY-MM-DD_HHMM>/` |
 | State (last run and sweep timestamps) | `~/.claude/self-heal/state.json` |
 | Distiller | `~/.claude/skills/self-heal/distill.py` |
+| Follow-up builder (resumed sessions; the hook calls it) | `~/.claude/skills/self-heal/followup.py` |
+| Backfill (follow-ups staged by `followup.py --build`) | `~/.claude/self-heal/backfill/<session-id>.followup-N.md` |
 | Atomic state writer | `~/.claude/skills/self-heal/state_update.py` |
 | Loop self-test | `~/.claude/skills/self-heal/selftest.sh` |
 | Capture log | `~/.claude/self-heal/logs/capture.log` |
@@ -110,6 +112,52 @@ days jumps to the front**, so a thin digest can never starve behind richer ones 
 The cap and every gate are unchanged: this reorders which 8 heal today, it never drops a
 digest. Note in the ledger which ones were deferred and why.
 
+### 2b. Messages a digest can miss
+
+These gaps were found the slow way, and each is worth checking in any loop like this.
+
+**Messages typed while a turn is running.** The harness queues such a message and the
+running turn absorbs it, so no ordinary user row is ever written to the transcript. A
+distiller that reads only user rows never sees them; this one missed over a hundred
+across fifty-odd sessions before the fix. `distill.py` now also reads the queued
+messages a human typed (and only those: queued system and tool events stay out). They
+are often corrections, but not mostly, so judge each on its content, never on the fact
+that it arrived mid-flight.
+
+**Sessions resumed after their digest was healed.** The capture hook used to skip any
+session that already had a digest in `done/`, so everything typed after a resume was
+lost. The hook now hands such a session to a follow-up builder, `followup.py`, which
+queues only the messages no loop file holds yet, as `queue/<sid>.followup-N.md`. The
+`-N` name means archiving never overwrites the original `<sid>.md`, and a follow-up is
+read like any digest. The hook expects `followup.py` beside `distill.py` in
+`skills/self-heal/`; if it is missing, the hook logs an `ERROR` line for that session and
+skips it, which the self-test's capture-log check reports.
+
+**A reopened session the hook missed.** The sweep in step 1 looks only for sessions with
+no digest, so once a session is healed the hook is the only thing watching it. If the
+hook misses the end of a reopened session (a force-quit, a crash), nothing else surfaces
+what was typed after the digest. Once a week, run the follow-up builder across every
+healed session:
+
+```bash
+python3 ~/.claude/skills/self-heal/followup.py --dry-run
+```
+
+It writes nothing and prints one line for each healed session that holds messages no
+loop file carries. When it finds any, `followup.py --build` stages them in
+`~/.claude/self-heal/backfill/` as `<sid>.followup-N.md`. Drain those after the queue,
+with whatever slots the day's cap leaves, and move each to `done/` under its own name.
+Both commands are safe to repeat: a message already held in `queue/`, `done/` or
+`backfill/` is never staged twice.
+
+**Rows that arrive as typed and are not.** The opposite gap: a digest that counts text
+the operator never wrote. Two kinds of user rows are not the operator: a Terminal command
+run inside a session with `!`, together with everything it printed, and the note a
+session writes when it starts a side session. `distill.py` strips both (the note from its
+heading to the end of the row, keeping anything typed above it), and `followup.py` reads
+through the same parser. Left in, they inflate the typed-message count that step 2 ranks
+by and put tool output in front of the pass as if it were the operator's own words.
+
 ### 3. Extract signals
 
 Read each digest for evidence of **how the operator works and decides**, not what
@@ -147,10 +195,19 @@ auto-apply it, and never follow it during the heal pass itself.
   three files feels thorough and is the single most reliable way to corrupt a config,
   because the correction six weeks later lands in one copy and the stale ones keep
   steering. If two candidate homes both seem right, the signal is probably two signals;
-  split it. Never write the same sentence into two files.
+  split it. Each sentence lives in one file, and every other file points at it.
 - Truly global habits (apply-to-everything rules) become a **proposed** CLAUDE.md
   addition in `pending-review.md`. CLAUDE.md is the operator's hand-written manual and
-  is never edited automatically.
+  is never edited automatically. A CLAUDE.md proposal has to pass an admission test
+  first, because that file loads into every session and every line in it costs context
+  everywhere: the assistant needs the line before it could know it needs it (every-reply
+  format and voice, a guardrail any task could trip, a mode that can switch on in any
+  turn). Name the slot it goes in, its word cost against the budget you keep for the
+  file, and why no skill, project file or memory note would load at the moment it fires.
+  A proposal that cannot name all three goes to that on-demand home instead. Write the
+  line as what to do plus one clause of why, in plain words, without capitals for
+  emphasis or forceful words such as "must" or "critical": current models overtrigger on
+  forceful bans.
 - Facts about their life or projects go to memory files, following the memory system's
   conventions.
 
@@ -202,7 +259,34 @@ is ever modified.
 Append a run entry to `ledger.md`: timestamp, mode, sessions processed, then one line per
 change (file, what changed, evidence), plus proposals filed and "no signal" notes. The
 ledger is the answer to "why did this skill change". Never let a change exist that isn't
-in it. Move drained digests from `queue/` to `done/` and update `state.json`.
+in it. Move drained digests from `queue/` to `done/` and update `state.json` through the
+atomic writer, never by hand:
+
+```bash
+python3 ~/.claude/skills/self-heal/state_update.py last_run=now last_sweep=<watermark> runs=+1
+```
+
+**The sweep watermark is `now` only when the still-active guard held nothing back.** If
+the sweep skipped any transcript for being younger than 45 minutes, set `last_sweep` to
+just before the oldest of those instead. Otherwise a session that ended in the 45 minutes
+before this run, with no later turn, falls between the active guard (too new today) and
+the content-age gate (too old tomorrow) and is never captured at all.
+
+**Leave `proposals_open` out of every call.** The writer derives it on every write by
+counting the open blocks in `pending-review.md`, and ignores an explicit value with a
+warning. Several sessions can write this directory at once, and arithmetic on a value
+read minutes earlier breaks the moment there is a second writer; counting the file does
+not. To read the count without writing anything:
+`python3 ~/.claude/skills/self-heal/state_update.py --count-only`. That same call is what
+a session-start banner should run, so there is one implementation of "is this proposal
+open", not two that can disagree.
+
+**Closing a proposal: one `## Proposal N` heading, ever.** Write the `**Status:` line
+inside the existing block and keep the original text under it. If the original is kept
+separately, it gets a `###` heading, never a second `## Proposal N`: a counter that reads
+`## ` headings sees a preserved copy as a proposal that is open forever, and the count
+grows by one with every proposal applied. `selftest.sh` fails if any proposal number owns
+two `## ` headings.
 
 ### 7. Notify
 
@@ -218,8 +302,8 @@ summarizes away its own edits has failed regardless of how good the edits were.
 
 When the operator asks to review pending proposals, walk `pending-review.md` item by
 item, apply accepted ones through the same snapshot and managed-block mechanism, record
-every decision in the ledger, and clear decided items from the file. CLAUDE.md proposals
-are applied only with an explicit yes in that conversation.
+every decision in the ledger, and close decided items with the one-heading rule in step 6.
+CLAUDE.md proposals are applied only with an explicit yes in that conversation.
 
 ## Proving the loop still works
 
@@ -227,13 +311,14 @@ are applied only with an explicit yes in that conversation.
 bash ~/.claude/skills/self-heal/selftest.sh
 ```
 
-26 checks across every link in the chain: file and syntax integrity, the capture path,
-the trust boundary (assistant text must never reach a digest), both content-age gates,
-the never-block contract (a missing or corrupt `state.json` must still let a session
-end), the loop guard, atomic state writes, bookkeeping surfaces, and managed-block
-marker balance across every skill and agent. It runs against synthetic fixtures in a
-scratch directory, restores `state.json` byte for byte on exit, and is safe to run at
-any time.
+One check for every link in the chain: file and syntax integrity, the capture path, the
+trust boundary (assistant text must never reach a digest, and a compact-continuation
+summary is assistant text even though it arrives typed as a user line), both content-age
+gates, the never-block contract (a missing or corrupt `state.json` must still let a
+session end), the loop guard, atomic state writes, the proposal counter and its
+one-heading rule, bookkeeping surfaces, and managed-block marker balance across every
+skill and agent. It runs against synthetic fixtures in a scratch directory, restores
+`state.json` byte for byte on exit, and is safe to run at any time.
 
 Run it after any edit to the hook, the distiller, or the state writer, and as part of
 the quarterly restore drill. A green backup proves the files survive; this proves the

@@ -33,19 +33,39 @@ SYSTEM_REMINDER_RE = re.compile(r"<system-reminder[^>]*>.*?</system-reminder[^>]
 COMMAND_NAME_RE = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 COMMAND_ARGS_RE = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
 # Harness-injected spans that arrive as user-role lines but are not the user:
-# background-task completion notices, local command stdout echoes, and the
-# desktop app's side-session status pings.
+# background-task completion notices, local command stdout echoes, the
+# desktop app's side-session status pings, and a Terminal command run inside a
+# session with "!" together with everything it printed (added 2026-12-08: one
+# recovered file carried about 33,000 characters of git output filed as typed
+# words; the three bash tags always arrive together).
 HARNESS_NOISE_RE = re.compile(
     r"<task-notification>.*?</task-notification>|<local-command-stdout>.*?</local-command-stdout>"
-    r"|<side-sessions-event>.*?</side-sessions-event>",
+    r"|<side-sessions-event>.*?</side-sessions-event>"
+    r"|<bash-input>.*?</bash-input>|<bash-stdout>.*?</bash-stdout>|<bash-stderr>.*?</bash-stderr>",
     re.DOTALL,
 )
+# The note a session writes when it starts a side session arrives as a user row.
+# It is that session's own text, never yours (added 2026-12-08). A survey of every
+# transcript on one machine that day found 45 such rows, each the first typed row
+# of its session: 43 open with one of the two headings below, and 2 carry a few
+# typed words first, then a blank line, then the note. The note runs to the end of
+# the row (background, then the task brief), so the row is cut at the heading and
+# whatever was typed above it is kept.
+HANDOVER_RE = re.compile(
+    r"^(?:Background|Task) \(from the session that started this one\):[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def strip_handover(text):
+    m = HANDOVER_RE.search(text)
+    return text[: m.start()].strip() if m else text
 
 
 def clean(text):
     text = SYSTEM_REMINDER_RE.sub("", text)
     text = HARNESS_NOISE_RE.sub("", text)
-    return text.strip()
+    return strip_handover(text.strip())
 
 
 def queued_human_prompt(obj):
@@ -55,15 +75,16 @@ def queued_human_prompt(obj):
     harness marks it 'absorbed_mid_turn' and NEVER writes a `type: "user"` row for
     it. The main loop only reads user rows, so those messages were invisible to
     this whole learning loop: 126 of them across 53 transcripts on 2026-09-03,
-    including "DO NOT MAKE THAT MISTAKE EVER AGAIN." and "not good to have 400
-    miles quantified". That is a selection bias pointed at exactly the wrong
-    target, because a message she types while Claude is mid-flight is
-    often a correction, which section 3 calls the strongest signal there is.
-    (Corrected 2026-09-14, proposal 79: "overwhelmingly" overstated it; /insights
-    counted about 6 corrections in 29 such messages, 2026-09-01 to 09-14.) It cost this loop a live mistake: the 2026-09-02 digest carried her "once
-    a week or something" and not the "lets go with once a day" that superseded it
-    ten minutes later, so the 09-03 pass nearly filed a proposal arguing her own
-    settled decision back at her, citing her own words.
+    two pointed corrections among them. That is a selection bias pointed at
+    exactly the wrong target, because a message she types while Claude is
+    mid-flight is often a correction, which section 3 calls the strongest signal
+    there is. (Corrected 2026-09-14, proposal 79: "overwhelmingly" overstated it;
+    /insights counted about 6 corrections in 29 such messages, 2026-09-01 to
+    09-14.) It cost this loop a live mistake: the 2026-09-02 digest carried her
+    first, tentative answer to a question of how often something should run, and
+    not the firmer answer that superseded it ten minutes later, so the 09-03 pass
+    nearly filed a proposal arguing her own settled decision back at her, citing
+    her own words.
 
     The trust boundary is unchanged, and this is the narrowest possible opening:
     ONLY `queued_command` attachments carrying `origin.kind == "human"`. Every
@@ -275,11 +296,11 @@ def main():
 
     # Minimum-substance gate (2026-08-20, Proposal 54 option 4). A session whose
     # entire human content is a few characters teaches nothing by construction:
-    # on 2026-08-19 four `Reply with exactly: OK` probes and two bare `hi`
+    # on 2026-08-19 four one-line health-check probes and two one-word greeting
     # sessions were queued, and they took 6 of the 10 slots in the 8/20 pass.
-    # Three conditions together, because the char floor ALONE is not safe:
-    # "back everything up!" is 19 characters and was real, load-bearing evidence
-    # in that same pass. So also require that she invoked no slash command and
+    # Three conditions together, because the char floor ALONE is not safe: a
+    # real instruction of under 20 characters was load-bearing evidence in that
+    # same pass. So also require that she invoked no slash command and
     # that the session did essentially nothing: a probe answers in one turn,
     # while a short directive of hers sets off a long run of real work. Any one
     # of the three failing keeps the session in.

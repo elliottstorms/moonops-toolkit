@@ -34,6 +34,16 @@ explains the reasoning in full.
 5. **Waiting-on days-silent**: compute from the last-contact dates in your task list.
 6. **Backup health**: `tail -3 <backup log>`. Flag it if the last success is over 48
    hours old.
+7. **Asks parked for the human**: questions, alarms and proposals that automations file
+   in their own queues instead of the task list. List each with its age, and print this
+   section first. A reader that looks only at the task list misses every one of them; one
+   real ask waited a month that way, unseen by every summary of "what is on my plate",
+   this review included.
+8. **Experiments**: one row per running experiment, read the way its own registered
+   rule says. Past its read date it gets a verdict and the next action with its owner.
+   "Not yet readable" is allowed only with the date it becomes readable or the change
+   that will make it so; a review that repeats a count for a month without saying what
+   is being tested has stopped reviewing.
 
 ## Fill and file
 
@@ -42,8 +52,9 @@ explains the reasoning in full.
 - Wins come from the done list, the git log, and the completions log, not from vibes.
 - Check every dated tripwire you have set (a deadline, a renewal, a decision window) and
   state the days remaining explicitly.
-- Top 3 for next week: ranked by payoff. Whatever is time-critical outranks whatever is
-  merely important.
+- Top 3 for next week: ranked by payoff, across task-list rows and parked asks alike.
+  Whatever is time-critical outranks whatever is merely important. Any ask waiting 7 or
+  more days is named in the review with its age, even when it misses the top 3.
 - One thing to stop doing: propose it honestly. A task that has slipped three weeks is a
   candidate for deletion, not another carry-over.
 
@@ -51,9 +62,14 @@ explains the reasoning in full.
 
 1. Update the task list: move confirmed-done items to Done with dates, and flag stale
    ones rather than silently carrying them forward.
-2. Give the human the 60-second version: wins, the one worrying number, the top 3, and
-   any days-silent counter at 4 or more.
-3. Run the backup so the review itself lands off-machine.
+2. Give the human the 60-second version: wins, the one worrying number, the top 3, any
+   days-silent counter at 4 or more, and the oldest ask waiting on them with its age.
+3. Run the backup so the review itself lands off-machine. Start it in the background, not
+   as a foreground command: a full backup can outlast an agent's foreground time limit,
+   and a run killed part way backs up nothing and leaves no result line. Portable form:
+   `nohup sh backup/backup.sh > backup-now.out 2>&1 &`. Say roughly how long it takes
+   before starting it, and when it ends, report its own last log line rather than its
+   exit code.
 
 ## Quarterly proofs (gated)
 
@@ -84,5 +100,7 @@ task-list item. A failed proof is never a silent skip.
 1. Numbers come from files, not recall. Every count in the review has a source.
 2. The review never edits history. Last week's file is immutable once written.
 3. If a section's source is missing, write "no data". Do not infer.
-4. Quarterly proofs run at most once a quarter (the marker gates them), and their
+4. If one of your own instruments can answer a question, answer it from the instrument.
+   Never hand the human a lookup in a dashboard the review could have read itself.
+5. Quarterly proofs run at most once a quarter (the marker gates them), and their
    failures always land in the task list.
